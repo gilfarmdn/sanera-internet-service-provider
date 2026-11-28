@@ -1,0 +1,3 @@
+# Skrip shell harus berakhiran baris LF walau repo di-clone di Windows
+*.sh text eol=lf
+*.sql text eol=lf

@@ -1,0 +1,55 @@
+services:
+  db:
+    build: ./db            # skrip inisialisasi ada di dalam image (lihat db/Dockerfile)
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sanera
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?isi di .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?isi di .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Sehat hanya jika server sungguhan (TCP) sudah jalan DAN role + tabel sudah dibuat.
+      # Selama inisialisasi, server sementara hanya mendengar di socket lokal, jadi cek ini gagal.
+      test: ["CMD-SHELL", "PGPASSWORD=$$POSTGRES_PASSWORD psql -h 127.0.0.1 -U postgres -d sanera -tAc \"SELECT 1 FROM pg_roles r, pg_tables t WHERE r.rolname = 'sanera_app' AND t.tablename = 'tenants'\" | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    # Database tidak dibuka ke luar server
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://sanera_app:${APP_DB_PASSWORD}@db:5432/sanera
+      JWT_SECRET: ${JWT_SECRET:?isi di .env}
+      CREDENTIAL_KEYS: ${CREDENTIAL_KEYS:?isi di .env}
+      ALLOWED_ROUTER_NETWORKS: ${ALLOWED_ROUTER_NETWORKS:-10.8.0.0/16}
+      POLL_INTERVAL_S: ${POLL_INTERVAL_S:-60}
+      POLL_WORKERS: ${POLL_WORKERS:-20}
+      ROUTER_TIMEOUT_S: ${ROUTER_TIMEOUT_S:-10}
+      RETENTION_DAYS: ${RETENTION_DAYS:-90}
+      TOKEN_TTL_MINUTES: ${TOKEN_TTL_MINUTES:-720}
+    ports:
+      # Hanya bisa diakses dari server itu sendiri. Untuk publik pasang reverse proxy HTTPS (minggu 3).
+      - "127.0.0.1:8000:8000"
+
+  # Perintah operator, hanya jalan saat dipanggil:
+  #   docker compose run --rm admin create-tenant --name "ISP Maju" --email owner@ispmaju.id
+  admin:
+    build: .
+    profiles: ["admin"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ADMIN_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/sanera
+    entrypoint: ["python", "-m", "app.cli"]
+
+volumes:
+  pgdata:
